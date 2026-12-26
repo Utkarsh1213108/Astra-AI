@@ -1,12 +1,45 @@
-import { useRef, useMemo, useState, useEffect } from 'react';
+import { Component, useRef, useMemo, useState, useEffect } from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Sphere, Html, useTexture, Stars } from '@react-three/drei';
 import * as THREE from 'three';
 import { useNavigate } from 'react-router-dom';
 import { useLiveSatellites, useOrbitTrail, LiveSatellitePosition } from '@/hooks/useLiveSatellites';
 import earthTexture from '@/assets/earth-texture.jpg';
-import { X, Battery, Thermometer, Mountain, Brain, AlertTriangle, ExternalLink, Radio, Activity, Sparkles, TrendingUp } from 'lucide-react';
+import { X, Battery, Thermometer, Mountain, Brain, AlertTriangle, ExternalLink, Radio, Activity, Sparkles, TrendingUp, Satellite as SatelliteIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+
+class GlobeErrorBoundary extends Component<{
+  children: ReactNode;
+  onError: (error: Error, info: ErrorInfo) => void;
+}, { hasError: boolean }> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    this.props.onError(error, info);
+  }
+
+  render() {
+    return this.state.hasError ? null : this.props.children;
+  }
+}
+
+function supportsWebGL(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('webgl2') || canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    if (!context) return false;
+    (context as WebGLRenderingContext).getExtension('WEBGL_lose_context')?.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /* ───────────────────────── helpers ───────────────────────── */
 
@@ -484,9 +517,68 @@ const LegendPill = ({ color, label }: { color: string; label: string }) => (
   </div>
 );
 
+function SatelliteListFallback({
+  entries,
+  onSelect,
+}: {
+  entries: { pos: LiveSatellitePosition; telemetry: SatTelemetry; id: string }[];
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <div className="absolute inset-0 z-0 bg-[#020617]">
+      <div className="absolute top-12 bottom-[72px] left-2 right-2 sm:right-[244px] rounded-lg border border-border/70 bg-card/70 backdrop-blur-sm flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between gap-3 px-3 py-2 border-b border-border/60">
+          <div className="flex items-center gap-2 min-w-0">
+            <SatelliteIcon className="w-3.5 h-3.5 text-primary shrink-0" />
+            <span className="font-display text-[9px] tracking-[0.16em] text-primary">SATELLITE TRACKING · LIST VIEW</span>
+          </div>
+          <span className="font-mono text-[9px] text-muted-foreground shrink-0">{entries.length} TRACKED</span>
+        </div>
+        <div className="overflow-y-auto divide-y divide-border/50">
+          {entries.length === 0 ? (
+            <div className="p-4 text-xs text-muted-foreground">Satellite positions are temporarily unavailable.</div>
+          ) : entries.map(({ pos, telemetry, id }) => {
+            const color = statusColors[telemetry.status];
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onSelect(id)}
+                className="w-full px-3 py-2.5 text-left hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/70 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }} />
+                    <span className="font-heading text-xs font-semibold text-foreground truncate">{pos.name}</span>
+                  </div>
+                  <span className="font-display text-[9px] tracking-wider shrink-0" style={{ color }}>{statusLabels[telemetry.status]}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 mt-1.5 pl-4 font-mono text-[9px] text-muted-foreground">
+                  <span>NORAD {pos.noradId}</span>
+                  <span>ALT {Math.round(telemetry.altitude)} km</span>
+                  <span>RISK {telemetry.aiRiskScore}/100</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const GlobeVisualization = () => {
   const { data: livePositions } = useLiveSatellites();
+  const navigate = useNavigate();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [webglAvailable, setWebglAvailable] = useState<boolean | null>(null);
+  const [rendererFailed, setRendererFailed] = useState(false);
+
+  useEffect(() => {
+    const available = supportsWebGL();
+    setWebglAvailable(available);
+    if (!available) console.warn('WebGL is unavailable; using the satellite list view for the orbital map.');
+  }, []);
 
   const enriched = useMemo(() => (livePositions || []).slice(0, 10).map(pos => ({
     pos, telemetry: computeTelemetry(pos), id: `norad-${pos.noradId}`,
@@ -511,18 +603,46 @@ const GlobeVisualization = () => {
     return { counts, total, avgRisk, fleetHealth, activeAnomalies, topFailures };
   }, [enriched]);
 
+  const usingFallback = webglAvailable === false || rendererFailed;
+
   return (
     <div className="w-full h-full relative bg-[#020617]">
-      <Canvas camera={{ position: [1.6, 0.4, 5.5], fov: 40 }} gl={{ antialias: true, alpha: false }} dpr={[1, 2]}>
-        <color attach="background" args={['#020617']} />
-        <SceneContent selectedId={selectedId} setSelectedId={setSelectedId} />
-      </Canvas>
+      {webglAvailable === null && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#020617]">
+          <div className="font-display text-[10px] tracking-[0.18em] text-muted-foreground">INITIALIZING ORBITAL VIEW</div>
+        </div>
+      )}
+      {webglAvailable && !rendererFailed && (
+        <GlobeErrorBoundary
+          onError={(error, info) => {
+            console.error('Orbital globe renderer failed; switching to satellite list view.', error, info.componentStack);
+            setRendererFailed(true);
+          }}
+        >
+          <Canvas
+            camera={{ position: [1.6, 0.4, 5.5], fov: 40 }}
+            gl={{ antialias: true, alpha: false }}
+            dpr={[1, 2]}
+            onCreated={({ gl }) => {
+              gl.domElement.addEventListener('webglcontextlost', (event) => {
+                event.preventDefault();
+                console.error('Orbital globe WebGL context was lost; switching to satellite list view.');
+                setRendererFailed(true);
+              }, { once: true });
+            }}
+          >
+            <color attach="background" args={['#020617']} />
+            <SceneContent selectedId={selectedId} setSelectedId={setSelectedId} />
+          </Canvas>
+        </GlobeErrorBoundary>
+      )}
+      {usingFallback && <SatelliteListFallback entries={enriched} onSelect={setSelectedId} />}
 
       {/* Top-left: compact header */}
       <div className="absolute top-2 left-2 bg-card/85 backdrop-blur-md border border-border rounded-lg px-2.5 py-1.5">
         <div className="flex items-center gap-1.5">
           <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
-          <span className="font-display text-[10px] tracking-[0.2em] text-primary">DIGITAL TWIN · LIVE</span>
+          <span className="font-display text-[10px] tracking-[0.2em] text-primary">{usingFallback ? 'ORBITAL TRACKING · LIST MODE' : 'DIGITAL TWIN · LIVE'}</span>
         </div>
         <div className="text-[8px] font-mono text-muted-foreground mt-0.5">
           {fleet.total} TRACKED · {new Date().toUTCString().slice(17, 25)} UTC
@@ -539,7 +659,7 @@ const GlobeVisualization = () => {
 
       {/* Right-side AI Insights panel (hidden when telemetry panel is open) */}
       {!selectedEntry && (
-        <div className="absolute top-2 right-2 bottom-2 w-[230px] bg-card/90 backdrop-blur-md border border-border rounded-lg shadow-2xl shadow-primary/10 flex flex-col overflow-hidden animate-fade-in">
+        <div className={`absolute top-2 right-2 bottom-2 w-[230px] bg-card/90 backdrop-blur-md border border-border rounded-lg shadow-2xl shadow-primary/10 flex flex-col overflow-hidden animate-fade-in ${usingFallback ? 'max-sm:hidden' : ''}`}>
           <div className="px-3 py-2 border-b border-border/60 bg-gradient-to-r from-primary/15 to-transparent">
             <div className="flex items-center gap-1.5">
               <Sparkles className="w-3 h-3 text-primary" />
