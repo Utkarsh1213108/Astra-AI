@@ -26,22 +26,26 @@ const KPIWidgets = () => {
   ];
 
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div className="grid grid-cols-4 divide-x divide-border/70 overflow-hidden rounded-lg border border-border bg-card/75 backdrop-blur-sm">
       {kpis.map((kpi, i) => (
         <motion.div
           key={kpi.label}
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: i * 0.1 }}
-          className={`bg-card border border-border rounded-lg p-4 ${kpi.glow}`}
+          transition={{ delay: i * 0.04 }}
+          className="flex min-w-0 items-center gap-2 px-2 py-2 sm:gap-3 sm:px-4"
         >
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-muted-foreground text-[10px] font-display tracking-wider">{kpi.label}</span>
-            <div className={`p-1.5 rounded ${kpi.bg}`}>
-              <kpi.icon className={`w-4 h-4 ${kpi.color}`} />
+          <div className={`shrink-0 rounded p-1.5 ${kpi.bg}`}>
+            <kpi.icon className={`h-3.5 w-3.5 ${kpi.color}`} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[8px] font-display tracking-wider text-muted-foreground sm:text-[9px]">
+              {kpi.label}
+            </div>
+            <div className={`font-display text-base font-bold leading-tight sm:text-lg ${kpi.color}`}>
+              {kpi.value}
             </div>
           </div>
-          <div className={`font-display text-3xl font-bold ${kpi.color}`}>{kpi.value}</div>
         </motion.div>
       ))}
     </div>

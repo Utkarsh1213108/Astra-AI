@@ -7,13 +7,13 @@ import AlertsFeed from '@/components/dashboard/AlertsFeed';
 const Dashboard = () => {
   return (
     <DashboardLayout>
-      <div className="p-4 space-y-4">
+      <div className="space-y-3 p-3 sm:p-4">
         <KPIWidgets />
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-7 h-[50vh] min-h-[400px] bg-card border border-border rounded-lg overflow-hidden">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+          <div className="h-[min(72vh,760px)] min-h-[420px] overflow-hidden rounded-lg border border-border bg-card md:col-span-8">
             <GlobeVisualization />
           </div>
-          <div className="lg:col-span-5 space-y-4">
+          <div className="space-y-3 md:col-span-4">
             <FleetStatusList />
             <AlertsFeed />
           </div>
