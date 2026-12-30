@@ -1,11 +1,20 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { useLiveSatellites } from '@/hooks/useLiveSatellites';
 import { liveSatellitesToSatellites, generateAnomalyEvents } from '@/data/generatedData';
 import { motion } from 'framer-motion';
 import { Filter, Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import {
+  appendIncidentWorkflowAction,
+  getIncidentWorkflowHistory,
+  getIncidentWorkflowStatus,
+  loadIncidentWorkflowHistory,
+  saveIncidentWorkflowHistory,
+  type IncidentWorkflowStatus,
+} from '@/lib/anomaly-triage';
 
 const severityColors = {
   low: { bg: 'bg-muted', text: 'text-muted-foreground', border: 'border-muted' },
@@ -14,22 +23,62 @@ const severityColors = {
   critical: { bg: 'bg-destructive/10', text: 'text-destructive', border: 'border-destructive/30' },
 };
 
+const workflowLabels: Record<IncidentWorkflowStatus, string> = {
+  new: 'New',
+  investigating: 'In progress',
+  resolved: 'Resolved',
+};
+
+const workflowColors: Record<IncidentWorkflowStatus, string> = {
+  new: 'border-warning/30 bg-warning/10 text-warning',
+  investigating: 'border-primary/30 bg-primary/10 text-primary',
+  resolved: 'border-success/30 bg-success/10 text-success',
+};
+
+const workflowActionLabels: Record<IncidentWorkflowStatus, string> = {
+  new: 'Acknowledge',
+  investigating: 'Mark resolved',
+  resolved: 'Reopen',
+};
+
 const AnomalyEngine = () => {
   const { data: livePositions } = useLiveSatellites();
   const [filterSeverity, setFilterSeverity] = useState<string>('all');
   const [filterSatellite, setFilterSatellite] = useState<string>('all');
+  const [filterWorkflow, setFilterWorkflow] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [workflowHistory, setWorkflowHistory] = useState(loadIncidentWorkflowHistory);
 
   const satellites = useMemo(() => liveSatellitesToSatellites(livePositions || []), [livePositions]);
   const anomalyEvents = useMemo(() => generateAnomalyEvents(satellites), [satellites]);
 
+  useEffect(() => {
+    saveIncidentWorkflowHistory(workflowHistory);
+  }, [workflowHistory]);
+
+  const workflowStatusFor = (eventId: string, generatedResolved: boolean) =>
+    getIncidentWorkflowStatus(workflowHistory, eventId, generatedResolved ? 'resolved' : 'new');
+
+  const workflowSummary = useMemo(() => {
+    const counts: Record<IncidentWorkflowStatus, number> = { new: 0, investigating: 0, resolved: 0 };
+    anomalyEvents.forEach((event) => {
+      counts[workflowStatusFor(event.id, event.resolved)] += 1;
+    });
+    return counts;
+  }, [anomalyEvents, workflowHistory]);
+
   const filtered = anomalyEvents.filter(e => {
     if (filterSeverity !== 'all' && e.severity !== filterSeverity) return false;
     if (filterSatellite !== 'all' && e.satelliteId !== filterSatellite) return false;
+    if (filterWorkflow !== 'all' && workflowStatusFor(e.id, e.resolved) !== filterWorkflow) return false;
     if (searchTerm && !e.subsystem.toLowerCase().includes(searchTerm.toLowerCase()) && !e.sensor.toLowerCase().includes(searchTerm.toLowerCase())) return false;
     return true;
   }).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+  const handleWorkflowAction = (eventId: string, status: IncidentWorkflowStatus) => {
+    setWorkflowHistory(current => appendIncidentWorkflowAction(current, eventId, status));
+  };
 
   return (
     <DashboardLayout>
@@ -37,6 +86,16 @@ const AnomalyEngine = () => {
         <div>
           <h1 className="font-display text-lg text-foreground">Anomaly Detection Engine</h1>
           <p className="text-xs text-muted-foreground">AI-powered anomaly identification with root cause analysis</p>
+          <p className="mt-1 text-[10px] text-muted-foreground">Operator workflow is saved in this browser for this demo.</p>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="Incident workflow summary">
+          {(['new', 'investigating', 'resolved'] as const).map((status) => (
+            <div key={status} className="rounded-lg border border-border bg-card/80 px-3 py-2">
+              <div className="font-display text-lg font-bold text-foreground">{workflowSummary[status]}</div>
+              <div className="text-[9px] uppercase tracking-wider text-muted-foreground">{workflowLabels[status]}</div>
+            </div>
+          ))}
         </div>
 
         <div className="flex flex-wrap gap-3 items-center">
@@ -73,6 +132,17 @@ const AnomalyEngine = () => {
               ))}
             </SelectContent>
           </Select>
+          <Select value={filterWorkflow} onValueChange={setFilterWorkflow}>
+            <SelectTrigger className="w-[150px] h-9 bg-card border-border text-xs">
+              <SelectValue placeholder="Workflow status" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All workflows</SelectItem>
+              <SelectItem value="new">New</SelectItem>
+              <SelectItem value="investigating">In progress</SelectItem>
+              <SelectItem value="resolved">Resolved</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         <div className="bg-card border border-border rounded-lg overflow-hidden">
@@ -86,9 +156,18 @@ const AnomalyEngine = () => {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((event, i) => {
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-muted-foreground">
+                      No incidents match these filters. Clear a filter to review the full incident list.
+                    </td>
+                  </tr>
+                ) : filtered.map((event, i) => {
                   const sc = severityColors[event.severity];
                   const isExpanded = expandedId === event.id;
+                  const workflowStatus = workflowStatusFor(event.id, event.resolved);
+                  const nextWorkflowStatus: IncidentWorkflowStatus =
+                    workflowStatus === 'new' ? 'investigating' : workflowStatus === 'investigating' ? 'resolved' : 'new';
                   return (
                     <motion.tr
                       key={event.id}
@@ -97,6 +176,7 @@ const AnomalyEngine = () => {
                       transition={{ delay: i * 0.03 }}
                       className="border-b border-border/50 hover:bg-secondary/30 cursor-pointer"
                       onClick={() => setExpandedId(isExpanded ? null : event.id)}
+                      aria-expanded={isExpanded}
                     >
                       <td className="px-4 py-3 text-xs font-mono text-muted-foreground">
                         {new Date(event.timestamp).toLocaleString()}
@@ -121,11 +201,23 @@ const AnomalyEngine = () => {
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        {event.resolved ? (
-                          <span className="font-display text-[9px] text-success bg-success/10 px-2 py-0.5 rounded">RESOLVED</span>
-                        ) : (
-                          <span className="font-display text-[9px] text-warning bg-warning/10 px-2 py-0.5 rounded animate-pulse">ACTIVE</span>
-                        )}
+                        <div className="flex min-w-[150px] flex-col items-start gap-1.5">
+                          <span className={`rounded border px-2 py-0.5 font-display text-[9px] uppercase tracking-wider ${workflowColors[workflowStatus]}`}>
+                            {workflowLabels[workflowStatus]}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-[10px]"
+                            aria-label={`${workflowActionLabels[workflowStatus]} for ${event.satelliteName}`}
+                            onClick={(clickEvent) => {
+                              clickEvent.stopPropagation();
+                              handleWorkflowAction(event.id, nextWorkflowStatus);
+                            }}
+                          >
+                            {workflowActionLabels[workflowStatus]}
+                          </Button>
+                        </div>
                       </td>
                     </motion.tr>
                   );
@@ -162,6 +254,23 @@ const AnomalyEngine = () => {
                   <p className="text-sm text-foreground mt-1 font-body">{event.actionTaken}</p>
                 </div>
               )}
+              <div className="mt-3 rounded-lg border border-border bg-background/50 p-4">
+                <h4 className="font-display text-[10px] tracking-wider text-primary">OPERATOR ACTIVITY</h4>
+                {getIncidentWorkflowHistory(workflowHistory, event.id).length > 0 ? (
+                  <ol className="mt-2 space-y-2">
+                    {getIncidentWorkflowHistory(workflowHistory, event.id).slice().reverse().map((action, index) => (
+                      <li key={`${action.changedAt}-${index}`} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-foreground">Status changed to {workflowLabels[action.status]}</span>
+                        <time className="font-mono text-[10px] text-muted-foreground" dateTime={action.changedAt}>
+                          {new Date(action.changedAt).toLocaleString()}
+                        </time>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="mt-2 text-xs text-muted-foreground">No operator actions recorded yet. Acknowledge the incident to start tracking a response.</p>
+                )}
+              </div>
             </motion.div>
           );
         })()}
