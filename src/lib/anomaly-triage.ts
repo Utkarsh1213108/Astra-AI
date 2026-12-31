@@ -6,9 +6,49 @@ export interface IncidentWorkflowAction {
   changedAt: string;
 }
 
+export interface IncidentExportRecord {
+  timestamp: string;
+  satelliteName: string;
+  noradId: string;
+  subsystem: string;
+  sensor: string;
+  anomalyScore: number;
+  severity: string;
+  status: string;
+  rootCause: string;
+  operatorActivity: string;
+}
+
 export const INCIDENT_WORKFLOW_STORAGE_KEY = 'astra:incident-workflow:v1';
 const VALID_STATUSES: IncidentWorkflowStatus[] = ['new', 'investigating', 'resolved'];
 const MAX_SAVED_ACTIONS = 1000;
+
+function csvCell(value: string | number): string {
+  const text = String(value);
+  const safeText = /^[\t\r ]*[=+\-@]/.test(text) ? `'${text}` : text;
+  return `"${safeText.replace(/"/g, '""')}"`;
+}
+
+export function buildIncidentCsv(records: IncidentExportRecord[]): string {
+  const headers = [
+    'Timestamp (UTC)', 'Satellite', 'NORAD ID', 'Subsystem', 'Sensor',
+    'Anomaly Score', 'Severity', 'Workflow Status', 'Root Cause', 'Operator Activity',
+  ];
+  const rows = records.map((record) => [
+    record.timestamp,
+    record.satelliteName,
+    record.noradId,
+    record.subsystem,
+    record.sensor,
+    record.anomalyScore,
+    record.severity,
+    record.status,
+    record.rootCause,
+    record.operatorActivity,
+  ]);
+
+  return [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+}
 
 function isWorkflowStatus(value: unknown): value is IncidentWorkflowStatus {
   return typeof value === 'string' && VALID_STATUSES.includes(value as IncidentWorkflowStatus);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendIncidentWorkflowAction,
+  buildIncidentCsv,
   getIncidentWorkflowHistory,
   getIncidentWorkflowStatus,
   parseIncidentWorkflowHistory,
@@ -29,5 +30,24 @@ describe('incident workflow', () => {
       { eventId: 'event-1', status: 'new', changedAt: '2026-12-30T15:00:00.000Z' },
     ]);
     expect(parseIncidentWorkflowHistory('{')).toEqual([]);
+  });
+
+  it('exports quoted incident data and neutralizes spreadsheet formulas', () => {
+    const csv = buildIncidentCsv([{
+      timestamp: '2026-12-30T15:00:00.000Z',
+      satelliteName: 'Astra, Demo',
+      noradId: '12345',
+      subsystem: 'Power System',
+      sensor: 'Battery Voltage',
+      anomalyScore: 82,
+      severity: 'critical',
+      status: 'In progress',
+      rootCause: '=HYPERLINK("https://example.test")',
+      operatorActivity: 'In progress at 2026-12-30T15:00:00.000Z',
+    }]);
+
+    expect(csv).toContain('"Astra, Demo"');
+    expect(csv).toContain('"\'=HYPERLINK(""https://example.test"")"');
+    expect(csv.split('\r\n')).toHaveLength(2);
   });
 });

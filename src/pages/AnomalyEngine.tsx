@@ -3,12 +3,13 @@ import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { useLiveSatellites } from '@/hooks/useLiveSatellites';
 import { liveSatellitesToSatellites, generateAnomalyEvents } from '@/data/generatedData';
 import { motion } from 'framer-motion';
-import { Filter, Search } from 'lucide-react';
+import { Download, Filter, Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   appendIncidentWorkflowAction,
+  buildIncidentCsv,
   getIncidentWorkflowHistory,
   getIncidentWorkflowStatus,
   loadIncidentWorkflowHistory,
@@ -80,6 +81,32 @@ const AnomalyEngine = () => {
     setWorkflowHistory(current => appendIncidentWorkflowAction(current, eventId, status));
   };
 
+  const exportIncidentQueue = () => {
+    const csv = buildIncidentCsv(filtered.map((event) => ({
+      timestamp: event.timestamp,
+      satelliteName: event.satelliteName,
+      noradId: event.satelliteId.replace(/^norad-/i, ''),
+      subsystem: event.subsystem,
+      sensor: event.sensor,
+      anomalyScore: event.anomalyScore,
+      severity: event.severity,
+      status: workflowLabels[workflowStatusFor(event.id, event.resolved)],
+      rootCause: event.rootCause,
+      operatorActivity: getIncidentWorkflowHistory(workflowHistory, event.id)
+        .map((action) => `${workflowLabels[action.status]} at ${action.changedAt}`)
+        .join('; ') || 'No operator actions recorded',
+    })));
+    const file = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' });
+    const downloadUrl = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = `astra-incident-queue-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 0);
+  };
+
   return (
     <DashboardLayout>
       <div className="p-4 space-y-4">
@@ -143,6 +170,17 @@ const AnomalyEngine = () => {
               <SelectItem value="resolved">Resolved</SelectItem>
             </SelectContent>
           </Select>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-9 gap-2 text-xs"
+            aria-label={`Export ${filtered.length} incidents as CSV`}
+            disabled={filtered.length === 0}
+            onClick={exportIncidentQueue}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </Button>
         </div>
 
         <div className="bg-card border border-border rounded-lg overflow-hidden">
