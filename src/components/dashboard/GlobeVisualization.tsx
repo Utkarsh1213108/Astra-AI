@@ -198,20 +198,88 @@ function Sunlight() {
   );
 }
 
+function sampleOrbitPosition(points: THREE.Vector3[], progress: number, target: THREE.Vector3) {
+  if (points.length === 0) return target;
+  if (points.length === 1) return target.copy(points[0]);
+
+  const normalizedProgress = ((progress % 1) + 1) % 1;
+  const scaledProgress = normalizedProgress * (points.length - 1);
+  const fromIndex = Math.floor(scaledProgress);
+  const toIndex = Math.min(fromIndex + 1, points.length - 1);
+  return target.lerpVectors(points[fromIndex], points[toIndex], scaledProgress - fromIndex);
+}
+
 function OrbitTrail({ noradId, color }: { noradId: number; color: string }) {
   const { data: trail } = useOrbitTrail(noradId);
-  const lineObj = useMemo(() => {
-    if (!trail || trail.length < 2) return null;
-    const points = trail.map(p => {
-      const [x, y, z] = latLngToVec3(p.lat, p.lng, 2.32);
+  const leadRef = useRef<THREE.Mesh>(null);
+  const glowRef = useRef<THREE.Mesh>(null);
+  const tracerRef = useRef<THREE.Mesh>(null);
+
+  const points = useMemo(() => {
+    if (!trail || trail.length < 2) return [];
+    return trail.map((point) => {
+      const [x, y, z] = latLngToVec3(point.lat, point.lng, 2.32);
       return new THREE.Vector3(x, y, z);
     });
+  }, [trail]);
+
+  const lineObj = useMemo(() => {
+    if (points.length < 2) return null;
     const geo = new THREE.BufferGeometry().setFromPoints(points);
     const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.55 });
     return new THREE.Line(geo, mat);
-  }, [trail, color]);
+  }, [points, color]);
+
+  useEffect(() => () => {
+    lineObj?.geometry.dispose();
+    if (lineObj) (lineObj.material as THREE.Material).dispose();
+  }, [lineObj]);
+
+  const phase = ((noradId % 997) / 997);
+  useFrame(({ clock }) => {
+    if (points.length < 2) return;
+
+    const elapsed = clock.getElapsedTime();
+    const progress = (elapsed * 0.045 + phase) % 1;
+    const leadPosition = new THREE.Vector3();
+    const tracerPosition = new THREE.Vector3();
+    sampleOrbitPosition(points, progress, leadPosition);
+    sampleOrbitPosition(points, progress - 0.035, tracerPosition);
+
+    if (leadRef.current) {
+      leadRef.current.position.copy(leadPosition);
+      leadRef.current.scale.setScalar(1 + Math.sin(elapsed * 3 + phase * Math.PI * 2) * 0.18);
+    }
+    if (glowRef.current) {
+      glowRef.current.position.copy(leadPosition);
+      glowRef.current.scale.setScalar(1 + Math.sin(elapsed * 2.4 + phase * Math.PI * 2) * 0.14);
+    }
+    if (tracerRef.current) tracerRef.current.position.copy(tracerPosition);
+
+    if (lineObj) {
+      const material = lineObj.material as THREE.LineBasicMaterial;
+      material.opacity = 0.3 + (Math.sin(elapsed * 0.9 + phase * Math.PI * 2) + 1) * 0.1;
+    }
+  });
+
   if (!lineObj) return null;
-  return <primitive object={lineObj} />;
+  return (
+    <>
+      <primitive object={lineObj} />
+      <mesh ref={glowRef} position={points[0].toArray()}>
+        <sphereGeometry args={[0.105, 16, 16]} />
+        <meshBasicMaterial color={color} transparent opacity={0.22} depthWrite={false} />
+      </mesh>
+      <mesh ref={leadRef} position={points[0].toArray()}>
+        <sphereGeometry args={[0.052, 16, 16]} />
+        <meshBasicMaterial color={color} toneMapped={false} />
+      </mesh>
+      <mesh ref={tracerRef} position={points[0].toArray()}>
+        <sphereGeometry args={[0.028, 12, 12]} />
+        <meshBasicMaterial color={color} transparent opacity={0.72} toneMapped={false} />
+      </mesh>
+    </>
+  );
 }
 
 function SatelliteMarker({
@@ -391,7 +459,7 @@ function SceneContent({
           isSelected={selectedId === e.id}
         />
       ))}
-      <OrbitControls enableZoom enablePan={false} autoRotate autoRotateSpeed={0.25} minDistance={3.5} maxDistance={8} target={[0.3, 0, 0]} />
+      <OrbitControls enableZoom enablePan={false} autoRotate autoRotateSpeed={0.25} minDistance={4.5} maxDistance={9} target={[0.3, 0, 0]} />
     </>
   );
 }
@@ -620,7 +688,7 @@ const GlobeVisualization = () => {
           }}
         >
           <Canvas
-            camera={{ position: [1.6, 0.4, 5.5], fov: 40 }}
+            camera={{ position: [1.3, 0.25, 6.7], fov: 40 }}
             gl={{ antialias: true, alpha: false }}
             dpr={[1, 2]}
             onCreated={({ gl }) => {
